@@ -1,5 +1,9 @@
 # Desktop Shell Switcher for Hyprland
 
+![Super+F12 переключает Serpantinum на Noctalia и обратно](assets/demo.gif)
+
+**Super+F12** · Serpantinum → Noctalia → Serpantinum · [Смотреть MP4 в 1080p](assets/demo.mp4?raw=true)
+
 **Super+F12** переключает оболочки рабочего стола в текущей сессии Hyprland. Порядок задаётся в конфиге. Переключатель запоминает последнюю выбранную оболочку и возвращает предыдущую, если новая не запустилась.
 
 Cycle desktop shells inside Hyprland with **Super+F12**. Edit `order` and `units` in the Bash config to choose the shells and their order. The examples use Noctalia and a Quickshell configuration.
