@@ -1,0 +1,149 @@
+#!/usr/bin/env bash
+set -eu
+
+usage() {
+    printf '%s\n' 'Usage: desktop-shell-switcher [status|apply|toggle|use PROFILE]'
+}
+
+fail() {
+    printf 'desktop-shell-switcher: %s\n' "$*" >&2
+    exit 1
+}
+
+case "${1:-status}:$#" in
+    status:0|status:1|apply:1|toggle:1|use:2) command=${1:-status} ;;
+    --help:1|-h:1) usage; exit 0 ;;
+    *) usage >&2; exit 2 ;;
+esac
+
+config_file="${XDG_CONFIG_HOME:-$HOME/.config}/desktop-shell-switcher/config.bash"
+state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/desktop-shell-switcher"
+state_file="$state_dir/selected"
+
+declare -a order=()
+declare -A units=()
+[[ -r $config_file ]] || fail "Config file missing: $config_file"
+source "$config_file"
+[[ ${#order[@]} -gt 0 ]] || fail 'Add at least one profile to order.'
+
+declare -A indices=() seen_units=()
+for index in "${!order[@]}"; do
+    profile=${order[$index]}
+    [[ $profile =~ ^[a-z][a-z0-9_]*$ ]] || fail "Invalid profile ID: $profile"
+    unit=${units[$profile]:-}
+    [[ $unit =~ ^[a-zA-Z0-9_.@:-]+\.service$ ]] || fail "Invalid service for $profile: $unit"
+    [[ -z ${indices[$profile]+set} ]] || fail "Duplicate profile: $profile"
+    [[ -z ${seen_units[$unit]+set} ]] || fail "Service used by more than one profile: $unit"
+    indices[$profile]=$index
+    seen_units[$unit]=1
+done
+
+read_selection() {
+    local saved=''
+    if [[ -f $state_file ]]; then
+        saved=$(<"$state_file")
+    fi
+    if [[ $saved =~ ^[a-z][a-z0-9_]*$ && ${indices[$saved]+set} ]]; then
+        printf '%s\n' "$saved"
+    fi
+}
+
+if [[ $command == status ]]; then
+    selected=$(read_selection)
+    printf '%s\n' "${selected:-${order[0]}}"
+    exit
+fi
+
+[[ -n ${WAYLAND_DISPLAY:-} && -n ${HYPRLAND_INSTANCE_SIGNATURE:-} && -n ${XDG_RUNTIME_DIR:-} ]] ||
+    fail 'Run this command inside your Hyprland session.'
+exec 9>"$XDG_RUNTIME_DIR/desktop-shell-switcher.lock"
+flock -x 9
+
+selected=$(read_selection)
+previous=''
+for profile in "${order[@]}"; do
+    active_state=$(systemctl --user show --property=ActiveState --value "${units[$profile]}")
+    case "$active_state" in
+        inactive|failed) ;;
+        active|activating|deactivating|reloading|refreshing)
+            [[ -z $previous ]] || fail "Multiple managed services are running: $previous and $profile."
+            previous=$profile
+            ;;
+        *) fail "Cannot determine service state for $profile: $active_state" ;;
+    esac
+done
+
+case "$command" in
+    apply) desired=${selected:-${previous:-${order[0]}}} ;;
+    toggle)
+        current=${previous:-$selected}
+        desired=${order[0]}
+        if [[ -n $current ]]; then
+            desired=${order[$(( (indices[$current] + 1) % ${#order[@]} ))]}
+        fi
+        ;;
+    use)
+        desired=$2
+        [[ $desired =~ ^[a-z][a-z0-9_]*$ && ${indices[$desired]+set} ]] ||
+            fail "Unknown profile: $desired"
+        ;;
+esac
+
+if [[ $(loginctl show-session "${XDG_SESSION_ID:-self}" -p LockedHint --value 2>/dev/null) == yes ]]; then
+    fail 'Unlock the session before switching shells.'
+fi
+if [[ -n $previous ]] && declare -F "locked_$previous" >/dev/null && "locked_$previous"; then
+    fail "Unlock $previous before switching shells."
+fi
+
+target=${units[$desired]}
+[[ $(systemctl --user show --property=LoadState --value "$target") == loaded ]] ||
+    fail "Service is not loaded: $target"
+systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE
+
+mkdir -p -- "$state_dir"
+pending=$(mktemp "$state_dir/.selected.XXXXXX")
+trap 'if [[ -n $pending ]]; then rm -f -- "$pending"; fi' EXIT
+printf '%s\n' "$desired" > "$pending"
+
+start_shell() {
+    local profile=$1 unit=${units[$1]} probe="ready_$1"
+    local deadline
+
+    systemctl --user start "$unit" || return 1
+    deadline=$((SECONDS + 10))
+    while (( SECONDS < deadline )); do
+        if systemctl --user is-active --quiet "$unit"; then
+            if ! declare -F "$probe" >/dev/null || "$probe" >/dev/null 2>&1; then
+                return 0
+            fi
+        elif systemctl --user is-failed --quiet "$unit"; then
+            return 1
+        fi
+        sleep 0.2
+    done
+    return 1
+}
+
+if [[ -n $previous && $previous != "$desired" ]]; then
+    systemctl --user stop "${units[$previous]}"
+fi
+
+if start_shell "$desired" && mv -fT -- "$pending" "$state_file"; then
+    pending=''
+    printf '%s\n' "$desired"
+    if [[ $command != apply && $desired != "$previous" ]] && command -v notify-send >/dev/null; then
+        notify-send --app-name=desktop-shell-switcher 'Desktop shell' "$desired" || true
+    fi
+    exit 0
+fi
+
+printf 'desktop-shell-switcher: Failed to activate or save %s.\n' "$desired" >&2
+if [[ $desired != "$previous" ]]; then
+    systemctl --user stop "$target" || fail "Could not stop $target for rollback."
+    if [[ -n $previous ]]; then
+        start_shell "$previous" || fail "Could not restore $previous."
+        printf 'desktop-shell-switcher: Restored %s.\n' "$previous" >&2
+    fi
+fi
+exit 1

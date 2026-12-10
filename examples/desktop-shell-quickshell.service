@@ -1,0 +1,8 @@
+[Unit]
+Description=Quickshell desktop shell
+PartOf=graphical-session.target
+
+[Service]
+Type=exec
+ExecStart=quickshell --path "%E/quickshell/my-shell/shell.qml"
+TimeoutStopSec=5s

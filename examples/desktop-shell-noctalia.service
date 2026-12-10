@@ -1,0 +1,8 @@
+[Unit]
+Description=Noctalia desktop shell
+PartOf=graphical-session.target
+
+[Service]
+Type=exec
+ExecStart=noctalia
+TimeoutStopSec=5s
