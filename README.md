@@ -2,7 +2,7 @@
 
 ![Super+F12 переключает Serpantinum на Noctalia и обратно](assets/demo.gif)
 
-**Super+F12** · Serpantinum → Noctalia → Serpantinum · [Смотреть MP4 в 1080p](assets/demo.mp4?raw=true)
+**Super+F12** · Serpantinum → Noctalia → Serpantinum · [Скачать MP4 в 1080p](assets/demo.mp4?raw=true)
 
 **Super+F12** переключает оболочки рабочего стола в текущей сессии Hyprland. Порядок задаётся в конфиге. Переключатель запоминает последнюю выбранную оболочку и возвращает предыдущую, если новая не запустилась.
 
